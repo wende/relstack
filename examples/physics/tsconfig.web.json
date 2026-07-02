@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "outDir": "web/dist",
+    "declaration": false,
+    "noEmit": false,
+    "skipLibCheck": true
+  },
+  "files": ["src/pure/sim.ts"]
+}

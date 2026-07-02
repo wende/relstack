@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>relstack physics — an event-sourced world</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; max-width: 840px; margin: 1.5rem auto; color: #1f2328; }
+  canvas { border: 1px solid #d0d7de; border-radius: 8px; display: block; cursor: crosshair; }
+  #bar { display: flex; gap: 1rem; align-items: baseline; margin: 0.5rem 0; flex-wrap: wrap; }
+  code { background: #f6f8fa; padding: 1px 5px; border-radius: 4px; }
+  .hash { font-family: ui-monospace, monospace; font-size: 0.8em; color: #57606a; }
+</style>
+</head>
+<body>
+<h3>Every frame is an event — click to spawn a body</h3>
+<canvas id="c" width="800" height="600"></canvas>
+<div id="bar">
+  <button id="pause">pause</button>
+  <button id="export">export .rel</button>
+  <span id="stats"></span>
+</div>
+<div class="hash" id="hash"></div>
+<p>
+  The world is a pure fold over the event log: no wall clock, no
+  <code>Math.random</code>, integer milli-units only. Export the session and run
+  <code>tsx examples/physics/replay.ts &lt;file&gt;</code> — Node folds the same
+  log to the same hash. That is the idempotency this example exists to show.
+</p>
+<script type="module">
+import { applyEvent, initState, canonical } from "./dist/sim.js";
+
+const ENV = "relstack-envelope/v1";
+const canvasEl = document.getElementById("c");
+const ctx = canvasEl.getContext("2d");
+const SCALE = 1000;
+const COLORS = ["#1F6FEB", "#D29922", "#2EA043", "#DB61A2", "#F85149", "#8957E5"];
+
+let seq = 0;
+const events = [];
+let state = initState();
+let paused = false;
+
+function commit(name, payload) {
+  const e = {
+    env: ENV,
+    id: `WEB${String(seq).padStart(23, "0")}`,
+    clock: { lamport: seq + 1, origin: "client:browser" },
+    schema: { name, v: 1 },
+    provenance: "client-log",
+    payload,
+  };
+  seq++;
+  events.push(e);
+  state = applyEvent(state, { name, payload });
+}
+
+commit("WorldCreated", { width: 800 * SCALE, height: 600 * SCALE, gravityMilli: 1200 });
+for (let i = 0; i < 4; i++) {
+  commit("BodySpawned", {
+    bodyId: `seed-${i}`,
+    x: (120 + i * 180) * SCALE,
+    y: (80 + i * 40) * SCALE,
+    vx: (i % 2 ? -1 : 1) * 60 * SCALE,
+    vy: 10 * SCALE,
+    r: (16 + i * 4) * SCALE,
+    restMilli: 750 + i * 50,
+  });
+}
+
+canvasEl.addEventListener("click", (ev) => {
+  const rect = canvasEl.getBoundingClientRect();
+  const x = Math.round((ev.clientX - rect.left) * SCALE);
+  const y = Math.round((ev.clientY - rect.top) * SCALE);
+  // Deterministic "randomness": derived from the event counter, not Math.random.
+  const k = seq % 7;
+  commit("BodySpawned", {
+    bodyId: `click-${seq}`,
+    x: Math.min(Math.max(x, 30 * SCALE), (800 - 30) * SCALE),
+    y: Math.min(Math.max(y, 30 * SCALE), (600 - 30) * SCALE),
+    vx: (k - 3) * 40 * SCALE,
+    vy: -80 * SCALE,
+    r: (12 + k * 3) * SCALE,
+    restMilli: 700 + k * 40,
+  });
+});
+
+document.getElementById("pause").addEventListener("click", (ev) => {
+  paused = !paused;
+  ev.target.textContent = paused ? "resume" : "pause";
+});
+
+document.getElementById("export").addEventListener("click", () => {
+  const rel = events.map((e) => JSON.stringify(e)).join("\n") + "\n";
+  const blob = new Blob([rel], { type: "application/x-ndjson" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "browser-session.rel";
+  a.click();
+});
+
+async function updateHash() {
+  const bytes = new TextEncoder().encode(canonical(state));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  document.getElementById("hash").textContent = `state hash (sha256 of canonical fold): ${hex}`;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, 800, 600);
+  let i = 0;
+  for (const id of Object.keys(state.bodies).sort()) {
+    const b = state.bodies[id];
+    ctx.beginPath();
+    ctx.arc(b.x / SCALE, b.y / SCALE, b.r / SCALE, 0, Math.PI * 2);
+    ctx.fillStyle = COLORS[i++ % COLORS.length];
+    ctx.fill();
+  }
+  document.getElementById("stats").textContent =
+    `${events.length} events · ${state.stats.ticks} ticks · ${Object.keys(state.bodies).length} bodies · ${state.stats.collisions} collisions`;
+}
+
+function frame() {
+  if (!paused) {
+    // Fixed timestep: wall-clock time never reaches the fold.
+    commit("Tick", { dtMilli: 16 });
+    draw();
+    if (state.stats.ticks % 30 === 0) updateHash();
+  }
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>

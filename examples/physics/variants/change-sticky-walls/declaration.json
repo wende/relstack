@@ -1,0 +1,7 @@
+{
+  "reason": "walls absorb 10% more energy on every bounce; body kinematics and collision counts change, nothing else may",
+  "declarations": [
+    { "kind": "state", "table": "bodies" },
+    { "kind": "state", "table": "stats", "field": "collisions" }
+  ]
+}
