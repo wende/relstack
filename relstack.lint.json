@@ -1,0 +1,11 @@
+{
+  "roots": [
+    "examples/kanban/src/pure",
+    "examples/kanban/variants",
+    "examples/chat/src/pure",
+    "examples/chat/variants",
+    "examples/physics/src/pure",
+    "examples/physics/variants"
+  ],
+  "allowImports": ["effect", "@relstack/core"]
+}

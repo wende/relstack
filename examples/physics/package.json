@@ -1,0 +1,16 @@
+{
+  "name": "@relstack-examples/physics",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "scenario": "tsx scenario.ts",
+    "replay": "tsx replay.ts",
+    "build:web": "tsc -p tsconfig.web.json",
+    "serve": "npm run build:web && tsx src/shell/server.ts"
+  },
+  "dependencies": {
+    "@relstack/core": "*",
+    "effect": "^3.10.0"
+  }
+}

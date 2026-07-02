@@ -1,0 +1,20 @@
+{
+  "name": "@relstack/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./envelope": "./src/envelope.ts",
+    "./canonical": "./src/canonical.ts",
+    "./schema": "./src/schema.ts",
+    "./sandbox": "./src/sandbox.ts",
+    "./client-log": "./src/clientLog.ts",
+    "./server-journal": "./src/serverJournal.ts",
+    "./boundary": "./src/boundary.ts",
+    "./pure-zone": "./src/pureZone.ts"
+  },
+  "dependencies": {
+    "effect": "^3.10.0"
+  }
+}

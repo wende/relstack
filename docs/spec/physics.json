@@ -1,0 +1,78 @@
+{
+  "spec": "relstack-spec/v1",
+  "events": [
+    {
+      "name": "BodySpawned",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a circle entered the world (user click in the canvas shell)",
+      "fields": [
+        "bodyId",
+        "r",
+        "restMilli",
+        "vx",
+        "vy",
+        "x",
+        "y"
+      ]
+    },
+    {
+      "name": "ImpulseApplied",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "recorded user input: a velocity kick to one body",
+      "fields": [
+        "bodyId",
+        "dvx",
+        "dvy"
+      ]
+    },
+    {
+      "name": "Tick",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "one fixed simulation step; time only advances through recorded ticks",
+      "fields": [
+        "dtMilli"
+      ]
+    },
+    {
+      "name": "WorldCreated",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "the simulation world exists; all quantities are integer milli-units (I1)",
+      "fields": [
+        "gravityMilli",
+        "height",
+        "width"
+      ]
+    }
+  ],
+  "upcasters": [],
+  "invariants": [
+    {
+      "id": "PH-I1",
+      "description": "all body quantities are integers (no floats in domain state)"
+    },
+    {
+      "id": "PH-I2",
+      "description": "every body stays inside the world bounds"
+    },
+    {
+      "id": "PH-I3",
+      "description": "no impulse for a body that was never spawned"
+    },
+    {
+      "id": "PH-I4",
+      "description": "the tick counter equals the number of Tick events"
+    }
+  ]
+}

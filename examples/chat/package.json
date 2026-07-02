@@ -1,0 +1,14 @@
+{
+  "name": "@relstack-examples/chat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "scenario": "tsx scenario.ts",
+    "serve": "tsx src/shell/server.ts"
+  },
+  "dependencies": {
+    "@relstack/core": "*",
+    "effect": "^3.10.0"
+  }
+}
