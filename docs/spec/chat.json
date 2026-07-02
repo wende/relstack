@@ -1,0 +1,94 @@
+{
+  "spec": "relstack-spec/v1",
+  "events": [
+    {
+      "name": "ChannelCreated",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a chat channel exists",
+      "fields": [
+        "channelId",
+        "name"
+      ]
+    },
+    {
+      "name": "LinkPreviewAdded",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "the server attached a link preview fetched from the preview service boundary",
+      "fields": [
+        "messageId",
+        "title",
+        "url"
+      ]
+    },
+    {
+      "name": "MessageEdited",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a message's text was replaced; concurrent edits converge last-writer-wins in causal order",
+      "fields": [
+        "editor",
+        "messageId",
+        "text"
+      ]
+    },
+    {
+      "name": "MessageSent",
+      "versions": [
+        1,
+        2
+      ],
+      "latest": 2,
+      "description": "a message was posted, optionally as a threaded reply",
+      "fields": [
+        "author",
+        "channelId",
+        "messageId",
+        "replyTo",
+        "text"
+      ]
+    },
+    {
+      "name": "ReactionAdded",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a reaction was added; counts accumulate per emoji",
+      "fields": [
+        "author",
+        "emoji",
+        "messageId"
+      ]
+    }
+  ],
+  "upcasters": [
+    {
+      "event": "MessageSent",
+      "fromV": 1,
+      "toV": 2,
+      "description": "v2 adds replyTo; legacy messages are top-level (replyTo: null)"
+    }
+  ],
+  "invariants": [
+    {
+      "id": "CH-I1",
+      "description": "no message event without a prior MessageSent for the same message"
+    },
+    {
+      "id": "CH-I2",
+      "description": "every message belongs to an existing channel"
+    },
+    {
+      "id": "CH-I3",
+      "description": "reaction counts are positive integers"
+    }
+  ]
+}

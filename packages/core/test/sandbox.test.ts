@@ -13,7 +13,7 @@ describe("sandbox (L3 runtime)", () => {
 
   it("catches dynamically dispatched impurity (what static lint cannot see)", () => {
     const smuggled = () => {
-      const g = globalThis as Record<string, { now(): number }>;
+      const g = globalThis as unknown as Record<string, { now(): number }>;
       const key = "Da" + "te";
       return g[key]!.now();
     };

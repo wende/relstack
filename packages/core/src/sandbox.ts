@@ -50,7 +50,7 @@ function makePureDate(real: DateConstructor, now: number | undefined): DateConst
     }
     return Reflect.construct(real, args, new.target) as Date;
   } as unknown as DateConstructor;
-  PureDate.prototype = real.prototype;
+  (PureDate as unknown as { prototype: unknown }).prototype = real.prototype;
   PureDate.parse = real.parse;
   PureDate.UTC = real.UTC;
   PureDate.now = () => {

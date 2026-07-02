@@ -25,7 +25,7 @@ export function defineEvent(
   fields: Schema.Struct.Fields,
   description = "",
 ): EventDef {
-  return { name, v, schema: Schema.Struct(fields) as AnyStruct, description };
+  return { name, v, schema: Schema.Struct(fields) as unknown as AnyStruct, description };
 }
 
 /** A pure payload migration from version `fromV` to `fromV + 1` of `event`. */

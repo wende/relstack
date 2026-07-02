@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  test:
+    # AC-2: the determinism suite pins state hashes; running the identical
+    # assertions on Linux/x86-64 and macOS/ARM64 surfaces any platform-
+    # dependent determinism leak as a hash mismatch.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: relstack-lint (pure zones must be clean)
+        run: npm run lint:pure
+      - name: relstack-lint (injection corpus must fail)
+        run: |
+          if npx tsx packages/lint/src/cli.ts tests/fixtures/impure --json > lint-report.json; then
+            echo "lint unexpectedly passed the impurity corpus" && exit 1
+          fi
+      - name: unit + acceptance tests (AC-1..AC-14)
+        run: npm test
+      - name: histories are reproducible from scenarios
+        run: |
+          npm run histories
+          git diff --exit-code -- examples/*/history examples/chat/fixtures tests/acceptance/expected-hashes.json

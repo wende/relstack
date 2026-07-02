@@ -1,0 +1,96 @@
+{
+  "spec": "relstack-spec/v1",
+  "events": [
+    {
+      "name": "BoardCreated",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a kanban board exists",
+      "fields": [
+        "boardId",
+        "name"
+      ]
+    },
+    {
+      "name": "CardArchived",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a card left the board",
+      "fields": [
+        "cardId"
+      ]
+    },
+    {
+      "name": "CardCreated",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a card entered a column; its cover color came from the palette service boundary",
+      "fields": [
+        "boardId",
+        "cardId",
+        "columnId",
+        "coverColor",
+        "title"
+      ]
+    },
+    {
+      "name": "CardMoved",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a card moved to another column (WIP limit validated by the handler)",
+      "fields": [
+        "cardId",
+        "toColumnId"
+      ]
+    },
+    {
+      "name": "CardRecolored",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a card got a fresh cover color from the palette service",
+      "fields": [
+        "cardId",
+        "coverColor"
+      ]
+    },
+    {
+      "name": "ColumnAdded",
+      "versions": [
+        1
+      ],
+      "latest": 1,
+      "description": "a column with a work-in-progress limit was added to a board",
+      "fields": [
+        "boardId",
+        "columnId",
+        "name",
+        "wipLimit"
+      ]
+    }
+  ],
+  "upcasters": [],
+  "invariants": [
+    {
+      "id": "KB-I1",
+      "description": "every card references an existing column"
+    },
+    {
+      "id": "KB-I2",
+      "description": "no column ever holds more active cards than its WIP limit"
+    },
+    {
+      "id": "KB-I3",
+      "description": "no card event without a prior CardCreated for the same card"
+    }
+  ]
+}
