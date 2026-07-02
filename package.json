@@ -1,0 +1,29 @@
+{
+  "name": "relstack-poc",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "RELStack proof of concept: replayable event-log architecture with a replay-diff verifier",
+  "workspaces": [
+    "packages/*",
+    "examples/*"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:acceptance": "vitest run tests/acceptance",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint:pure": "tsx packages/lint/src/cli.ts --config relstack.lint.json",
+    "verify": "tsx packages/verify/src/cli.ts",
+    "histories": "tsx scripts/generate-histories.ts",
+    "spec:export": "tsx scripts/export-spec.ts"
+  },
+  "devDependencies": {
+    "effect": "^3.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

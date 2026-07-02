@@ -1,0 +1,13 @@
+{
+  "name": "@relstack/verify",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/verifier.ts",
+    "./load": "./src/load.ts"
+  },
+  "dependencies": {
+    "@relstack/core": "*"
+  }
+}
