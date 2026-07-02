@@ -28,16 +28,22 @@ export class SyncServer {
     this.listeners.push(listener);
   }
 
+  /** Append one event, assigning the authoritative clock; returns the stamped envelope. */
+  submit(e: Envelope): Envelope {
+    if (this.seen.has(e.id)) {
+      return this.log.find((x) => x.id === e.id)!;
+    }
+    this.lamport = Math.max(this.lamport, e.clock.lamport) + 1;
+    const stamped: Envelope = { ...e, clock: { lamport: this.lamport, origin: e.clock.origin } };
+    this.log.push(stamped);
+    this.seen.add(e.id);
+    for (const l of this.listeners) l(stamped);
+    return stamped;
+  }
+
   /** Append client events in arrival order, assigning authoritative clocks. */
   push(events: readonly Envelope[]): void {
-    for (const e of events) {
-      if (this.seen.has(e.id)) continue;
-      this.lamport = Math.max(this.lamport, e.clock.lamport) + 1;
-      const stamped: Envelope = { ...e, clock: { lamport: this.lamport, origin: e.clock.origin } };
-      this.log.push(stamped);
-      this.seen.add(e.id);
-      for (const l of this.listeners) l(stamped);
-    }
+    for (const e of events) this.submit(e);
   }
 
   since(cursor: number): Envelope[] {

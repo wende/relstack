@@ -32,6 +32,16 @@ export type Handler = (ctx: HandlerCtx) => unknown | Promise<unknown>;
 /** Effectful boundary adapters, keyed by service name — the shell owns these. */
 export type BoundaryServices = Record<string, (request: unknown) => unknown | Promise<unknown>>;
 
+/**
+ * Where emitted domain events land. When absent they stay in the server's
+ * own journal; when present (e.g. the client sync log) the sink assigns the
+ * authoritative clock and the journal records an `$EventEmitted` reference —
+ * this is how a server island shares the clients' causal spine.
+ */
+export interface EmitSink {
+  submit(e: Envelope): Envelope;
+}
+
 export interface InvokeResult {
   readonly invocationId: string;
   readonly output: unknown;
@@ -49,6 +59,7 @@ export class ServerRuntime {
       registry: SchemaRegistry;
       idGen: () => string;
       services?: BoundaryServices;
+      emitTo?: EmitSink;
     },
   ) {}
 
@@ -100,8 +111,22 @@ export class ServerRuntime {
       emit: (name, payload) => {
         const v = this.opts.registry.latestVersion(name);
         const validated = this.opts.registry.validate(name, v, payload);
-        const e = this.append(name, v, validated, "server-journal");
-        emitted.push(e);
+        if (this.opts.emitTo) {
+          this.lamport += 1;
+          const stamped = this.opts.emitTo.submit({
+            env: ENVELOPE_VERSION,
+            id: this.opts.idGen(),
+            clock: { lamport: this.lamport, origin: this.opts.origin },
+            schema: { name, v },
+            provenance: "server-journal",
+            payload: validated,
+          });
+          this.lamport = Math.max(this.lamport, stamped.clock.lamport);
+          this.append("$EventEmitted", 1, { invocationId, eventId: stamped.id, name }, "server-journal");
+          emitted.push(stamped);
+        } else {
+          emitted.push(this.append(name, v, validated, "server-journal"));
+        }
       },
     };
     const output = (await handler(ctx)) ?? null;
@@ -140,11 +165,13 @@ export interface RecordedInvocation {
 /** Reconstruct handler invocations from a merged history — no access to the live runtime needed. */
 export function extractInvocations(history: readonly Envelope[]): RecordedInvocation[] {
   const ordered = [...history].sort(compareEnvelopes);
+  const byId = new Map(ordered.map((e) => [e.id, e]));
   const building = new Map<string, {
     handler: string;
     input: unknown;
     steps: RecordedStep[];
     emitted: Envelope[];
+    emittedViaMeta: Envelope[];
     startedAt: Envelope["clock"];
     pendingCalls: Map<number, { name: string; request: unknown }>;
   }>();
@@ -159,6 +186,7 @@ export function extractInvocations(history: readonly Envelope[]): RecordedInvoca
           input: p.input,
           steps: [],
           emitted: [],
+          emittedViaMeta: [],
           startedAt: e.clock,
           pendingCalls: new Map(),
         });
@@ -187,12 +215,27 @@ export function extractInvocations(history: readonly Envelope[]): RecordedInvoca
         }
         break;
       }
+      case "$EventEmitted": {
+        const b = building.get(p.invocationId as string);
+        const emitted = byId.get(p.eventId as string);
+        if (b && emitted) b.emittedViaMeta.push(emitted);
+        break;
+      }
       case "$InvocationCompleted": {
         const id = p.invocationId as string;
         const b = building.get(id);
         if (b) {
           b.steps.sort((x, y) => x.step - y.step);
-          done.push({ invocationId: id, output: p.output, ...b });
+          const { emittedViaMeta, emitted, ...rest } = b;
+          done.push({
+            invocationId: id,
+            output: p.output,
+            // $EventEmitted references are authoritative when present (the
+            // emitTo mode); the in-window scan is the fallback for runtimes
+            // that journal domain events inline.
+            emitted: emittedViaMeta.length > 0 ? emittedViaMeta : emitted,
+            ...rest,
+          });
           building.delete(id);
         }
         break;
