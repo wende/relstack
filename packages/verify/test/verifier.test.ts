@@ -38,9 +38,7 @@ const baseModule: PureZoneModule<S> = {
   handlers: {
     applyInterest: async (ctx) => {
       const { account, balance } = ctx.input as { account: string; balance: number };
-      const rate = (await ctx.call("rates", { account }, async () => ({ bps: 250 }))) as {
-        bps: number;
-      };
+      const rate = await ctx.call<{ bps: number }>("rates", { account });
       const cents = Math.floor((balance * rate.bps) / 10_000);
       ctx.emit("InterestApplied", { account, cents });
       return { cents };
@@ -74,9 +72,7 @@ const refactorModule: PureZoneModule<S> = {
   handlers: {
     applyInterest: async (ctx) => {
       const input = ctx.input as { account: string; balance: number };
-      const rate = (await ctx.call("rates", { account: input.account }, async () => ({
-        bps: 0,
-      }))) as { bps: number };
+      const rate = await ctx.call<{ bps: number }>("rates", { account: input.account });
       const numerator = input.balance * rate.bps;
       const cents = Math.floor(numerator / 10_000);
       ctx.emit("InterestApplied", { account: input.account, cents });
@@ -91,9 +87,7 @@ const mutatedHandlerModule: PureZoneModule<S> = {
   handlers: {
     applyInterest: async (ctx) => {
       const { account, balance } = ctx.input as { account: string; balance: number };
-      const rate = (await ctx.call("rates", { account }, async () => ({ bps: 250 }))) as {
-        bps: number;
-      };
+      const rate = await ctx.call<{ bps: number }>("rates", { account });
       const cents = Math.ceil((balance * rate.bps) / 10_000); // <- mutation
       ctx.emit("InterestApplied", { account, cents });
       return { cents };
@@ -117,7 +111,12 @@ const mutatedMaterializerModule: PureZoneModule<S> = {
 async function recordHistory(): Promise<Envelope[]> {
   const registry = makeRegistry(baseModule);
   const sync = new SyncServer();
-  const runtime = new ServerRuntime({ origin: "server:main", registry, idGen: createIdGen("srv") });
+  const runtime = new ServerRuntime({
+    origin: "server:main",
+    registry,
+    idGen: createIdGen("srv"),
+    services: { rates: async () => ({ bps: 250 }) },
+  });
   const recorder = new HistoryRecorder().tapSyncServer(sync).tapServerRuntime(runtime);
 
   const client = new ClientStore<S>("anna", registry, baseModule.materializer, createIdGen("anna"));

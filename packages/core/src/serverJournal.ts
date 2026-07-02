@@ -16,13 +16,21 @@ export interface HandlerCtx {
   readonly input: unknown;
   /** Journaled step: executed live, served from the journal on replay. */
   run<T>(name: string, fn: () => T | Promise<T>): Promise<T>;
-  /** Recorded external boundary call (server↔world): request and response become boundary events. */
-  call<T>(service: string, request: unknown, fn: (request: unknown) => T | Promise<T>): Promise<T>;
+  /**
+   * Recorded external boundary call (server↔world). The effectful adapter is
+   * registered on the runtime (L2, trusted base) — pure-zone handlers only
+   * name the service and the request. Request and response become boundary
+   * events; on replay the response is served from the history.
+   */
+  call<T>(service: string, request: unknown): Promise<T>;
   /** Emit a domain event (validated against the shared schema). */
   emit(name: string, payload: unknown): void;
 }
 
 export type Handler = (ctx: HandlerCtx) => unknown | Promise<unknown>;
+
+/** Effectful boundary adapters, keyed by service name — the shell owns these. */
+export type BoundaryServices = Record<string, (request: unknown) => unknown | Promise<unknown>>;
 
 export interface InvokeResult {
   readonly invocationId: string;
@@ -40,6 +48,7 @@ export class ServerRuntime {
       origin: string;
       registry: SchemaRegistry;
       idGen: () => string;
+      services?: BoundaryServices;
     },
   ) {}
 
@@ -79,12 +88,14 @@ export class ServerRuntime {
         this.append("$Step", 1, { invocationId, step: stepIdx++, name, result }, "server-journal");
         return result;
       },
-      call: async (service, request, fn) => {
+      call: async <T,>(service: string, request: unknown): Promise<T> => {
+        const adapter = this.opts.services?.[service];
+        if (!adapter) throw new Error(`no boundary adapter registered for service "${service}"`);
         const step = stepIdx++;
         this.append("$BoundaryRequest", 1, { invocationId, step, service, request }, `boundary:${service}`);
-        const response = await fn(request);
+        const response = await adapter(request);
         this.append("$BoundaryResponse", 1, { invocationId, step, service, response }, `boundary:${service}`);
-        return response;
+        return response as T;
       },
       emit: (name, payload) => {
         const v = this.opts.registry.latestVersion(name);
@@ -255,9 +266,9 @@ export async function replayInvocation(
   const ctx: HandlerCtx = {
     input: inv.input,
     run: async (name) => serve("run", name).result as never,
-    call: async (service, request) => {
+    call: async <T,>(service: string, request: unknown): Promise<T> => {
       boundaryRequests.push({ service, request });
-      return serve("call", service).result as never;
+      return serve("call", service).result as T;
     },
     emit: (name, payload) => {
       const validated = registry.validate(name, registry.latestVersion(name), payload);

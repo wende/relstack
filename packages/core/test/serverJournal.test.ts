@@ -14,14 +14,23 @@ import {
 const Converted = defineEvent("Converted", 1, { id: Schema.String, cents: Schema.Number });
 const registry = new SchemaRegistry([Converted]);
 
+let liveCalls = 0;
 const makeRuntime = () =>
-  new ServerRuntime({ origin: "server:main", registry, idGen: createIdGen("srv") });
+  new ServerRuntime({
+    origin: "server:main",
+    registry,
+    idGen: createIdGen("srv"),
+    services: {
+      fx: async () => {
+        liveCalls++;
+        return { milli: 1100 };
+      },
+    },
+  });
 
 const convert: Handler = async (ctx) => {
   const { id, amount } = ctx.input as { id: string; amount: number };
-  const rate = (await ctx.call("fx", { base: "EUR" }, async () => ({ milli: 1100 }))) as {
-    milli: number;
-  };
+  const rate = await ctx.call<{ milli: number }>("fx", { base: "EUR" });
   const cents = Math.floor((amount * rate.milli) / 1000);
   ctx.emit("Converted", { id, cents });
   return { cents };
@@ -53,19 +62,9 @@ describe("server journal (L1, mini-Restate)", () => {
       { step: 0, kind: "call", name: "fx", request: { base: "EUR" }, result: { milli: 1100 } },
     ]);
 
-    let liveCalls = 0;
-    const hermetic: Handler = async (ctx) => {
-      const { id, amount } = ctx.input as { id: string; amount: number };
-      const rate = (await ctx.call("fx", { base: "EUR" }, async () => {
-        liveCalls++;
-        return { milli: 9999 };
-      })) as { milli: number };
-      ctx.emit("Converted", { id, cents: Math.floor((amount * rate.milli) / 1000) });
-      return { cents: Math.floor((amount * rate.milli) / 1000) };
-    };
-
-    const replayed = await replayInvocation(inv!, { convert: hermetic }, registry);
-    expect(liveCalls).toBe(0);
+    const liveCallsBefore = liveCalls;
+    const replayed = await replayInvocation(inv!, { convert }, registry);
+    expect(liveCalls).toBe(liveCallsBefore); // adapter never touched on replay
     expect(replayed.output).toEqual({ cents: 110 });
     expect(replayed.emitted).toEqual([{ name: "Converted", payload: { id: "e1", cents: 110 } }]);
     expect(replayed.boundaryRequests).toEqual([{ service: "fx", request: { base: "EUR" } }]);
