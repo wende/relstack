@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@relstack/core": "*",
+    "@relstack/replay": "*",
     "effect": "^3.10.0"
   }
 }

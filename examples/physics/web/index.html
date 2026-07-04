@@ -7,12 +7,27 @@
   body { font: 14px/1.4 system-ui, sans-serif; max-width: 840px; margin: 1.5rem auto; color: #1f2328; }
   canvas { border: 1px solid #d0d7de; border-radius: 8px; display: block; cursor: crosshair; }
   #bar { display: flex; gap: 1rem; align-items: baseline; margin: 0.5rem 0; flex-wrap: wrap; }
+  #tm { border: 1px solid #d0d7de; border-radius: 8px; padding: 0.75rem; margin: 0 0 1rem; background: #f6f8fa; }
+  #tmHead { display: flex; align-items: center; gap: 0.5rem; }
+  #position { flex: 1; }
+  #tmMeta { font-family: ui-monospace, monospace; font-size: 0.8em; color: #57606a; margin-top: 0.5rem; }
+  #tmEvent { margin: 0.5rem 0 0; max-height: 100px; overflow: auto; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: 0.5rem; font-size: 0.75rem; }
   code { background: #f6f8fa; padding: 1px 5px; border-radius: 4px; }
   .hash { font-family: ui-monospace, monospace; font-size: 0.8em; color: #57606a; }
 </style>
 </head>
 <body>
 <h3>Every frame is an event — click to spawn a body</h3>
+<section id="tm">
+  <div id="tmHead">
+    <button id="prev" type="button" title="Previous event">‹</button>
+    <input id="position" type="range" min="0" max="0" value="0" />
+    <button id="next" type="button" title="Next event">›</button>
+    <button id="head" type="button">head</button>
+  </div>
+  <div id="tmMeta">position 0/0</div>
+  <pre id="tmEvent">{}</pre>
+</section>
 <canvas id="c" width="800" height="600"></canvas>
 <div id="bar">
   <button id="pause">pause</button>
@@ -32,12 +47,21 @@ import { applyEvent, initState, canonical } from "./dist/sim.js";
 const ENV = "relstack-envelope/v1";
 const canvasEl = document.getElementById("c");
 const ctx = canvasEl.getContext("2d");
+const positionEl = document.getElementById("position");
+const metaEl = document.getElementById("tmMeta");
+const eventEl = document.getElementById("tmEvent");
+const prevEl = document.getElementById("prev");
+const nextEl = document.getElementById("next");
+const headEl = document.getElementById("head");
 const SCALE = 1000;
 const COLORS = ["#1F6FEB", "#D29922", "#2EA043", "#DB61A2", "#F85149", "#8957E5"];
 
 let seq = 0;
 const events = [];
-let state = initState();
+let liveState = initState();
+let viewState = liveState;
+let selectedPosition = null;
+let selectedNoStateChange = false;
 let paused = false;
 
 function commit(name, payload) {
@@ -51,7 +75,9 @@ function commit(name, payload) {
   };
   seq++;
   events.push(e);
-  state = applyEvent(state, { name, payload });
+  liveState = applyEvent(liveState, { name, payload });
+  if (isAtHead()) viewState = liveState;
+  updateTimelineMeta();
 }
 
 commit("WorldCreated", { width: 800 * SCALE, height: 600 * SCALE, gravityMilli: 1200 });
@@ -68,6 +94,7 @@ for (let i = 0; i < 4; i++) {
 }
 
 canvasEl.addEventListener("click", (ev) => {
+  if (!isAtHead()) return;
   const rect = canvasEl.getBoundingClientRect();
   const x = Math.round((ev.clientX - rect.left) * SCALE);
   const y = Math.round((ev.clientY - rect.top) * SCALE);
@@ -84,6 +111,42 @@ canvasEl.addEventListener("click", (ev) => {
   });
 });
 
+function isAtHead() {
+  return selectedPosition === null || selectedPosition === events.length;
+}
+
+function replayTo(position) {
+  let next = initState();
+  for (const e of events.slice(0, position)) {
+    next = applyEvent(next, { name: e.schema.name, payload: e.payload });
+  }
+  return next;
+}
+
+function selectPosition(position) {
+  selectedPosition = position === events.length ? null : position;
+  viewState = selectedPosition === null ? liveState : replayTo(selectedPosition);
+  selectedNoStateChange =
+    selectedPosition !== null &&
+    selectedPosition > 0 &&
+    canonical(replayTo(selectedPosition - 1)) === canonical(viewState);
+  updateTimelineMeta();
+  draw();
+  updateHash();
+}
+
+function updateTimelineMeta() {
+  const position = selectedPosition ?? events.length;
+  positionEl.max = String(events.length);
+  positionEl.value = String(position);
+  const event = position > 0 ? events[position - 1] : null;
+  const marker = selectedPosition !== null && selectedNoStateChange ? " · no state change at this event" : "";
+  metaEl.textContent =
+    `position ${position}/${events.length} · ${event ? `${event.schema.name} · ${event.provenance}` : "initial state"}${marker}`;
+  eventEl.textContent = JSON.stringify(event ?? {}, null, 2);
+  canvasEl.style.cursor = isAtHead() ? "crosshair" : "not-allowed";
+}
+
 document.getElementById("pause").addEventListener("click", (ev) => {
   paused = !paused;
   ev.target.textContent = paused ? "resume" : "pause";
@@ -98,8 +161,16 @@ document.getElementById("export").addEventListener("click", () => {
   a.click();
 });
 
+positionEl.addEventListener("change", () => selectPosition(Number(positionEl.value)));
+positionEl.addEventListener("input", () => {
+  metaEl.textContent = `position ${positionEl.value}/${events.length}`;
+});
+prevEl.addEventListener("click", () => selectPosition(Math.max(0, (selectedPosition ?? events.length) - 1)));
+nextEl.addEventListener("click", () => selectPosition(Math.min(events.length, (selectedPosition ?? events.length) + 1)));
+headEl.addEventListener("click", () => selectPosition(events.length));
+
 async function updateHash() {
-  const bytes = new TextEncoder().encode(canonical(state));
+  const bytes = new TextEncoder().encode(canonical(viewState));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
   document.getElementById("hash").textContent = `state hash (sha256 of canonical fold): ${hex}`;
@@ -108,15 +179,15 @@ async function updateHash() {
 function draw() {
   ctx.clearRect(0, 0, 800, 600);
   let i = 0;
-  for (const id of Object.keys(state.bodies).sort()) {
-    const b = state.bodies[id];
+  for (const id of Object.keys(viewState.bodies).sort()) {
+    const b = viewState.bodies[id];
     ctx.beginPath();
     ctx.arc(b.x / SCALE, b.y / SCALE, b.r / SCALE, 0, Math.PI * 2);
     ctx.fillStyle = COLORS[i++ % COLORS.length];
     ctx.fill();
   }
   document.getElementById("stats").textContent =
-    `${events.length} events · ${state.stats.ticks} ticks · ${Object.keys(state.bodies).length} bodies · ${state.stats.collisions} collisions`;
+    `${events.length} events · ${viewState.stats.ticks} ticks · ${Object.keys(viewState.bodies).length} bodies · ${viewState.stats.collisions} collisions`;
 }
 
 function frame() {
@@ -124,10 +195,12 @@ function frame() {
     // Fixed timestep: wall-clock time never reaches the fold.
     commit("Tick", { dtMilli: 16 });
     draw();
-    if (state.stats.ticks % 30 === 0) updateHash();
+    if (viewState.stats.ticks % 30 === 0) updateHash();
   }
   requestAnimationFrame(frame);
 }
+updateTimelineMeta();
+updateHash();
 frame();
 </script>
 </body>

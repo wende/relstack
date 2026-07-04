@@ -8,6 +8,7 @@
     "./load": "./src/load.ts"
   },
   "dependencies": {
-    "@relstack/core": "*"
+    "@relstack/core": "*",
+    "@relstack/replay": "*"
   }
 }

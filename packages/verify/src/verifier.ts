@@ -18,23 +18,20 @@
 import {
   canonicalJson,
   diffStates,
-  stateHash,
   type StateDelta,
 } from "@relstack/core/canonical";
 import { compareEnvelopes, isDomainEvent, type Envelope } from "@relstack/core/envelope";
 import {
-  checkInvariants,
   domainEvents,
-  foldEvents,
   makeRegistry,
   type PureZoneModule,
 } from "@relstack/core/pure-zone";
-import { runPure } from "@relstack/core/sandbox";
 import {
   extractInvocations,
   replayInvocation,
   type ReplayedInvocation,
 } from "@relstack/core/server-journal";
+import { openTimeline, type Timeline } from "@relstack/replay";
 
 export interface DeclarationMatcher {
   readonly kind?: Divergence["kind"];
@@ -50,10 +47,13 @@ export interface Declarations {
 }
 
 export interface CausalPosition {
+  /** Envelope-prefix position in the ordered source history. */
+  readonly position: number;
   readonly lamport: number;
   readonly origin: string;
   readonly id: string;
   readonly schema: string;
+  /** Domain-event index retained for compatibility with earlier reports. */
   readonly index: number;
 }
 
@@ -120,13 +120,16 @@ export async function verify(
   // with server-emitted payloads substituted by that version's replay.
   const eventsA = effectiveEvents(ordered, base, replacementsA);
   const eventsB = effectiveEvents(ordered, candidate, replacementsB);
+  const positionById = new Map(ordered.map((event, i) => [event.id, i + 1]));
+  const timelineA = openTimeline(eventsA, base);
+  const timelineB = openTimeline(eventsB, candidate);
 
-  const finalA = foldEvents(base.materializer, eventsA);
-  const finalB = foldEvents(candidate.materializer, eventsB);
+  const finalA = timelineA.replayTo(timelineA.length);
+  const finalB = timelineB.replayTo(timelineB.length);
 
-  if (stateHash(finalA) !== stateHash(finalB)) {
-    const first = firstDivergentEvent(base, candidate, eventsA, eventsB);
-    const delta = diffStates(finalA, finalB);
+  if (finalA.hash !== finalB.hash) {
+    const first = firstDivergentEvent(timelineA, timelineB, positionById);
+    const delta = diffStates(finalA.state, finalB.state);
     raw.push({
       kind: "state",
       island: base.island,
@@ -139,9 +142,9 @@ export async function verify(
 
   // ---- invariants -----------------------------------------------------------
   const baseViolations = new Set(
-    checkInvariants(base, eventsA, finalA).map((v) => `${v.id}: ${v.message}`),
+    finalA.invariants().map((v) => `${v.id}: ${v.message}`),
   );
-  for (const v of checkInvariants(candidate, eventsB, finalB)) {
+  for (const v of finalB.invariants()) {
     const key = `${v.id}: ${v.message}`;
     if (!baseViolations.has(key)) {
       raw.push({
@@ -274,33 +277,31 @@ function effectiveEvents(
   return domainEvents(substituted, registry);
 }
 
-/** Second pass, only on divergence: incremental fold to the first event where states differ. */
+/** Second pass, only on divergence: one incremental scan to the first event where states differ. */
 function firstDivergentEvent(
-  base: PureZoneModule,
-  candidate: PureZoneModule,
-  eventsA: readonly Envelope[],
-  eventsB: readonly Envelope[],
+  base: Timeline<unknown>,
+  candidate: Timeline<unknown>,
+  positionById: ReadonlyMap<string, number>,
 ): CausalPosition | null {
-  const n = Math.min(eventsA.length, eventsB.length);
-  return runPure(() => {
-    let sa = base.materializer.init();
-    let sb = candidate.materializer.init();
-    for (let i = 0; i < n; i++) {
-      sa = base.materializer.apply(sa, eventsA[i]!);
-      sb = candidate.materializer.apply(sb, eventsB[i]!);
-      if (stateHash(sa) !== stateHash(sb)) {
-        const e = eventsA[i]!;
-        return {
-          lamport: e.clock.lamport,
-          origin: e.clock.origin,
-          id: e.id,
-          schema: e.schema.name,
-          index: i,
-        };
-      }
+  const a = base.scan();
+  const b = candidate.scan();
+  while (true) {
+    const nextA = a.next();
+    const nextB = b.next();
+    if (nextA.done || nextB.done) return null;
+    if (nextA.value.position === 0) continue;
+    if (nextA.value.hash !== nextB.value.hash) {
+      const e = nextA.value.event!;
+      return {
+        position: positionById.get(e.id) ?? nextA.value.position,
+        lamport: e.clock.lamport,
+        origin: e.clock.origin,
+        id: e.id,
+        schema: e.schema.name,
+        index: nextA.value.position - 1,
+      };
     }
-    return null;
-  });
+  }
 }
 
 function matchesDeclarations(
