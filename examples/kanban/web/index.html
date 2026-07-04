@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>relstack kanban</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; max-width: 920px; margin: 1.5rem auto; color: #1f2328; }
+  h1 { font-size: 1.1rem; }
+  #tm { border: 1px solid #d0d7de; border-radius: 8px; padding: 0.75rem; margin: 0 0 1rem; background: #f6f8fa; }
+  #tmHead, #actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  #position { flex: 1; min-width: 260px; }
+  #tmMeta { font-family: ui-monospace, monospace; font-size: 0.8em; color: #57606a; margin-top: 0.5rem; }
+  #tmDetails { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0.5rem; }
+  #tmDetails pre { margin: 0; max-height: 120px; overflow: auto; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: 0.5rem; font-size: 0.75rem; }
+  #actions { margin: 1rem 0; }
+  #actions[aria-disabled="true"] { opacity: 0.55; }
+  #board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; }
+  .column { border: 1px solid #d0d7de; border-radius: 8px; min-height: 220px; padding: 0.75rem; background: #fff; }
+  .column h2 { font-size: 0.95rem; margin: 0 0 0.5rem; display: flex; justify-content: space-between; }
+  .card { border: 1px solid #d0d7de; border-left-width: 6px; border-radius: 6px; padding: 0.5rem; margin: 0.5rem 0; background: #f6f8fa; }
+  .card small { color: #57606a; display: block; }
+</style>
+</head>
+<body>
+<h1>Kanban — every request and event is in the log</h1>
+<section id="tm">
+  <div id="tmHead">
+    <button id="prev" type="button" title="Previous event">‹</button>
+    <input id="position" type="range" min="0" max="0" value="0" />
+    <button id="next" type="button" title="Next event">›</button>
+    <button id="head" type="button">head</button>
+  </div>
+  <div id="tmMeta">loading…</div>
+  <div id="tmDetails">
+    <pre id="tmEvent">{}</pre>
+    <pre id="tmInvariants">[]</pre>
+  </div>
+</section>
+<section id="actions">
+  <button id="seed" type="button">seed board</button>
+  <button id="add" type="button">add card</button>
+  <button id="move" type="button">move card</button>
+  <button id="recolor" type="button">recolor</button>
+  <button id="archive" type="button">archive</button>
+</section>
+<main id="board">loading…</main>
+<script type="module">
+const positionEl = document.getElementById("position");
+const metaEl = document.getElementById("tmMeta");
+const eventEl = document.getElementById("tmEvent");
+const invariantsEl = document.getElementById("tmInvariants");
+const boardEl = document.getElementById("board");
+const actionsEl = document.getElementById("actions");
+const buttons = {
+  prev: document.getElementById("prev"),
+  next: document.getElementById("next"),
+  head: document.getElementById("head"),
+  seed: document.getElementById("seed"),
+  add: document.getElementById("add"),
+  move: document.getElementById("move"),
+  recolor: document.getElementById("recolor"),
+  archive: document.getElementById("archive"),
+};
+
+let selectedPosition = null;
+let headPosition = 0;
+let lastState = { boards: {}, columns: {}, cards: {} };
+let n = 1;
+
+function esc(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+async function post(path, body = {}) {
+  const res = await fetch(path, { method: "POST", body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(await res.text());
+  selectedPosition = null;
+  await refresh();
+}
+
+async function loadTimeline() {
+  const timeline = await (await fetch("/time-machine")).json();
+  headPosition = timeline.head;
+  if (selectedPosition === null || selectedPosition > headPosition) selectedPosition = headPosition;
+  positionEl.max = String(headPosition);
+  positionEl.value = String(selectedPosition);
+}
+
+function setWriteMode(atHead) {
+  actionsEl.setAttribute("aria-disabled", atHead ? "false" : "true");
+  for (const button of actionsEl.querySelectorAll("button")) button.disabled = !atHead;
+}
+
+function renderBoard(state) {
+  lastState = state;
+  const columns = Object.entries(state.columns);
+  if (columns.length === 0) {
+    boardEl.innerHTML = "<em>no board yet</em>";
+    return;
+  }
+  boardEl.innerHTML = columns.map(([columnId, column]) => {
+    const cards = Object.entries(state.cards)
+      .filter(([, card]) => card.columnId === columnId && !card.archived)
+      .map(([cardId, card]) =>
+        `<article class="card" data-id="${esc(cardId)}" style="border-left-color:${esc(card.coverColor)}">` +
+        `<strong>${esc(card.title)}</strong><small>${esc(cardId)}</small></article>`,
+      )
+      .join("");
+    return `<section class="column"><h2><span>${esc(column.name)}</span><small>${cards ? "" : "empty"}</small></h2>${cards}</section>`;
+  }).join("");
+}
+
+function renderMeta(data) {
+  const event = data.event ? `${data.event.schema} · ${data.event.provenance}` : "initial state";
+  const marker = data.position > 0 && data.noStateChange ? " · no state change at this event" : "";
+  metaEl.textContent =
+    `position ${data.position}/${data.head} · ${event} · ${data.hash.slice(0, 12)}${marker}`;
+  eventEl.textContent = JSON.stringify(data.event ?? {}, null, 2);
+  invariantsEl.textContent = JSON.stringify(data.invariants, null, 2);
+  setWriteMode(data.position === data.head);
+}
+
+async function refresh() {
+  await loadTimeline();
+  const data = await (await fetch(`/time-machine/state?position=${selectedPosition}`)).json();
+  renderBoard(data.state);
+  renderMeta(data);
+}
+
+async function seedBoard() {
+  if (Object.keys(lastState.boards).length > 0) return;
+  await post("/boards", {
+    boardId: "b1",
+    name: "Launch",
+    columns: [
+      { columnId: "todo", name: "To do", wipLimit: 10 },
+      { columnId: "doing", name: "Doing", wipLimit: 3 },
+      { columnId: "done", name: "Done", wipLimit: 99 },
+    ],
+  });
+}
+
+buttons.seed.addEventListener("click", seedBoard);
+buttons.add.addEventListener("click", async () => {
+  if (!lastState.boards.b1) await seedBoard();
+  const cardId = `web-${n++}`;
+  await post("/cards", { cardId, boardId: "b1", columnId: "todo", title: `Task ${cardId}` });
+});
+buttons.move.addEventListener("click", async () => {
+  const card = Object.entries(lastState.cards).find(([, c]) => !c.archived);
+  if (!card) return;
+  const [, row] = card;
+  await post(`/cards/${card[0]}/move`, { toColumnId: row.columnId === "todo" ? "doing" : "done" });
+});
+buttons.recolor.addEventListener("click", async () => {
+  const card = Object.entries(lastState.cards).find(([, c]) => !c.archived);
+  if (card) await post(`/cards/${card[0]}/recolor`);
+});
+buttons.archive.addEventListener("click", async () => {
+  const card = Object.entries(lastState.cards).find(([, c]) => !c.archived);
+  if (card) await post(`/cards/${card[0]}/archive`);
+});
+positionEl.addEventListener("change", () => {
+  selectedPosition = Number(positionEl.value);
+  refresh();
+});
+positionEl.addEventListener("input", () => {
+  metaEl.textContent = `position ${positionEl.value}/${headPosition}`;
+});
+buttons.prev.addEventListener("click", () => {
+  selectedPosition = Math.max(0, (selectedPosition ?? headPosition) - 1);
+  refresh();
+});
+buttons.next.addEventListener("click", () => {
+  selectedPosition = Math.min(headPosition, (selectedPosition ?? headPosition) + 1);
+  refresh();
+});
+buttons.head.addEventListener("click", () => {
+  selectedPosition = null;
+  refresh();
+});
+
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

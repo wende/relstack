@@ -51,7 +51,7 @@ if (json) {
     if (d.firstDivergence) {
       const f = d.firstDivergence;
       console.log(
-        `  first divergent event: #${f.index} ${f.schema} (lamport ${f.lamport}, origin ${f.origin})`,
+        `  first divergent event: position ${f.position} / domain #${f.index} ${f.schema} (lamport ${f.lamport}, origin ${f.origin})`,
       );
     }
     for (const delta of (d.delta ?? []).slice(0, 5)) {

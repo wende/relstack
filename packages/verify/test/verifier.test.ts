@@ -157,6 +157,7 @@ describe("verifier (L4)", () => {
     expect(verdict.verdict).toBe("DIVERGENT");
     const state = verdict.divergences.find((d) => d.kind === "state");
     expect(state?.firstDivergence?.schema).toBe("InterestApplied");
+    expect(state?.firstDivergence?.position).toEqual(expect.any(Number));
     expect(state?.delta).toEqual([
       { path: ["balances", "a1"], base: 10_050 + 251, candidate: 10_050 },
     ]);

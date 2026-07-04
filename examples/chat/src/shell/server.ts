@@ -10,15 +10,11 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { serializeRel } from "@relstack/core/envelope";
+import { openTimeline, summarizeEvent, type StateHandle, type Timeline } from "@relstack/replay";
+import chat from "../pure/index.ts";
 import { ChatApp } from "./app.ts";
-
-const app = new ChatApp(`chat-live-${process.pid}`);
-const port = Number(process.env.PORT ?? 4002);
-
-const anna = app.client("anna-phone");
-anna.commit("ChannelCreated", { channelId: "general", name: "General" });
-app.syncAll();
 
 function readBody(req: import("node:http").IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -29,48 +25,114 @@ function readBody(req: import("node:http").IncomingMessage): Promise<unknown> {
   });
 }
 
-createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", "http://localhost");
-  const send = (status: number, body: unknown, type = "application/json") => {
-    res.writeHead(status, { "content-type": type });
-    res.end(type === "application/json" ? JSON.stringify(body) : String(body));
-  };
-  try {
-    if (req.method === "GET" && url.pathname === "/") {
-      return send(200, readFileSync(join(import.meta.dirname, "../../web/index.html"), "utf8"), "text/html");
+export function createSeededChatApp(seed = `chat-live-${process.pid}`): ChatApp {
+  const app = new ChatApp(seed);
+  const anna = app.client("anna-phone");
+  anna.commit("ChannelCreated", { channelId: "general", name: "General" });
+  app.syncAll();
+  return app;
+}
+
+export function createChatHttpServer(app = createSeededChatApp()): import("node:http").Server {
+  return createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const send = (status: number, body: unknown, type = "application/json") => {
+      res.writeHead(status, { "content-type": type });
+      res.end(type === "application/json" ? JSON.stringify(body) : String(body));
+    };
+    try {
+      if (req.method === "GET" && url.pathname === "/") {
+        return send(200, readFileSync(join(import.meta.dirname, "../../web/index.html"), "utf8"), "text/html");
+      }
+      if (req.method === "GET" && url.pathname === "/state") {
+        const client = app.client("anna-phone");
+        client.sync(app.sync);
+        return send(200, client.state());
+      }
+      if (req.method === "GET" && url.pathname === "/history") {
+        return send(200, serializeRel(app.recorder.merged()), "application/x-ndjson");
+      }
+      if (req.method === "GET" && url.pathname === "/time-machine") {
+        const timeline = openTimeline(app.recorder.merged(), chat);
+        return send(200, { head: timeline.length, events: timeline.summaries() });
+      }
+      if (req.method === "GET" && url.pathname === "/time-machine/state") {
+        const timeline = openTimeline(app.recorder.merged(), chat);
+        const position = parsePosition(url, "position", timeline.length);
+        return send(200, stateResponse(timeline, position));
+      }
+      if (req.method === "GET" && url.pathname === "/time-machine/diff") {
+        const timeline = openTimeline(app.recorder.merged(), chat);
+        const from = timeline.replayTo(parsePosition(url, "from", timeline.length));
+        const to = timeline.replayTo(parsePosition(url, "to", timeline.length));
+        return send(200, {
+          from: handleMeta(timeline, from),
+          to: handleMeta(timeline, to),
+          deltas: timeline.diff(from, to),
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/message") {
+        const body = (await readBody(req)) as {
+          author: string;
+          channelId: string;
+          text: string;
+          messageId: string;
+        };
+        const client = app.client(`${body.author}-web`);
+        client.commit("MessageSent", {
+          messageId: body.messageId,
+          channelId: body.channelId,
+          author: body.author,
+          text: body.text,
+          replyTo: null,
+        });
+        client.sync(app.sync);
+        await app.processLinkPreviews();
+        client.sync(app.sync);
+        return send(200, { ok: true });
+      }
+      send(404, { error: "not-found" });
+    } catch (err) {
+      const status = err instanceof RangeError ? 400 : 500;
+      send(status, { error: String(err) });
     }
-    if (req.method === "GET" && url.pathname === "/state") {
-      const client = app.client("anna-phone");
-      client.sync(app.sync);
-      return send(200, client.state());
-    }
-    if (req.method === "GET" && url.pathname === "/history") {
-      return send(200, serializeRel(app.recorder.merged()), "application/x-ndjson");
-    }
-    if (req.method === "POST" && url.pathname === "/message") {
-      const body = (await readBody(req)) as {
-        author: string;
-        channelId: string;
-        text: string;
-        messageId: string;
-      };
-      const client = app.client(`${body.author}-web`);
-      client.commit("MessageSent", {
-        messageId: body.messageId,
-        channelId: body.channelId,
-        author: body.author,
-        text: body.text,
-        replyTo: null,
-      });
-      client.sync(app.sync);
-      await app.processLinkPreviews();
-      client.sync(app.sync);
-      return send(200, { ok: true });
-    }
-    send(404, { error: "not-found" });
-  } catch (err) {
-    send(500, { error: String(err) });
+  });
+}
+
+function parsePosition(url: URL, name: string, head: number): number {
+  const raw = url.searchParams.get(name);
+  const position = raw === null ? NaN : Number(raw);
+  if (!Number.isInteger(position) || position < 0 || position > head) {
+    throw new RangeError(`${name} must be an integer from 0 to ${head}`);
   }
-}).listen(port, () => {
-  console.log(`chat shell listening on http://localhost:${port}`);
-});
+  return position;
+}
+
+function stateResponse<S>(timeline: Timeline<S>, handleOrPosition: StateHandle<S> | number): object {
+  const handle =
+    typeof handleOrPosition === "number" ? timeline.replayTo(handleOrPosition) : handleOrPosition;
+  return {
+    ...handleMeta(timeline, handle),
+    state: handle.state,
+    invariants: handle.invariants(),
+  };
+}
+
+function handleMeta<S>(timeline: Timeline<S>, handle: StateHandle<S>): object {
+  return {
+    position: handle.position,
+    head: timeline.length,
+    hash: handle.hash,
+    previousHash: handle.previousHash,
+    changed: handle.changed,
+    noStateChange: !handle.changed,
+    event: handle.event ? summarizeEvent(handle.position, handle.event) : null,
+  };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const port = Number(process.env.PORT ?? 4002);
+  createChatHttpServer().listen(port, () => {
+    console.log(`chat shell listening on http://localhost:${port}`);
+  });
+}
