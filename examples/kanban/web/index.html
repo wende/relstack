@@ -82,12 +82,16 @@ async function post(path, body = {}) {
   await refresh();
 }
 
+let scrubbing = false;
+
 async function loadTimeline() {
   const timeline = await (await fetch("/time-machine")).json();
   headPosition = timeline.head;
   if (selectedPosition === null || selectedPosition > headPosition) selectedPosition = headPosition;
-  positionEl.max = String(headPosition);
-  positionEl.value = String(selectedPosition);
+  if (!scrubbing) {
+    positionEl.max = String(headPosition);
+    positionEl.value = String(selectedPosition);
+  }
 }
 
 function setWriteMode(atHead) {
@@ -164,7 +168,9 @@ buttons.archive.addEventListener("click", async () => {
   const card = Object.entries(lastState.cards).find(([, c]) => !c.archived);
   if (card) await post(`/cards/${card[0]}/archive`);
 });
+positionEl.addEventListener("pointerdown", () => { scrubbing = true; });
 positionEl.addEventListener("change", () => {
+  scrubbing = false;
   selectedPosition = Number(positionEl.value);
   refresh();
 });

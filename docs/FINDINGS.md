@@ -128,6 +128,28 @@ scope for this build.
 | AC-15 recording overhead | **Skipped** (*should*): the tap is passive by construction here; a meaningful benchmark needs the real vendor stack |
 | AC-16/17 oracle experiment | **Skipped**: requires a controlled live-agent harness; the interleaving-dependent plants it needs are built and demonstrated |
 
+## Time Machine (interactive replay)
+
+The verifier's replay path is extracted into `@relstack/replay`
+(`openTimeline` / `replayTo` / `scan` / `fork` / `diff`); the verifier is a
+consumer of the core (TM-M1) and all acceptance criteria still pass. The
+chat and kanban shells expose the timeline as an in-app devtool; branching
+(fork / append / block-at-boundary / discard) is implemented at core level
+with TM-3/TM-4/TM-8-shaped tests in `packages/replay/test/timeline.test.ts`.
+
+Measured scrub latencies (2,022-event chat reference history, container
+hardware): replay-on-release to any position ≤ ~0.9 s, forward single-event
+stepping ~1 ms amortized via the forward memo behind `replayTo` — within the
+TM-6 budget (≤ 5 s / ≤ 100 ms) with room for the spec's ≥10,000-event scale.
+The load-bearing lesson for v2: hashing every intermediate state during a
+scrub is quadratic in state size (an early cut took ~6 s per scrub at this
+scale); state hashes must be computed lazily per requested position, and
+checkpointing remains the designed answer beyond reference scale (TM-R2).
+
+Not built here: the standalone `.rel` viewer (TM-M2) and verifier-report
+jump (TM-9); branch UI in the shells (branches exist only at the core API);
+whole-system/server-island timeline (later phase by spec §3.5).
+
 ## Known limitations carried by design
 
 - **Golden master, not proof** (white paper Limit 1): nothing here verifies
