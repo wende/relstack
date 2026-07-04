@@ -66,12 +66,16 @@ function esc(value) {
     .replaceAll('"', "&quot;");
 }
 
+let scrubbing = false;
+
 async function loadTimeline() {
   const timeline = await (await fetch("/time-machine")).json();
   headPosition = timeline.head;
   if (selectedPosition === null || selectedPosition > headPosition) selectedPosition = headPosition;
-  positionEl.max = String(headPosition);
-  positionEl.value = String(selectedPosition);
+  if (!scrubbing) {
+    positionEl.max = String(headPosition);
+    positionEl.value = String(selectedPosition);
+  }
 }
 
 function setWriteMode(atHead) {
@@ -123,7 +127,9 @@ form.addEventListener("submit", async (ev) => {
   refresh();
 });
 
+positionEl.addEventListener("pointerdown", () => { scrubbing = true; });
 positionEl.addEventListener("change", () => {
+  scrubbing = false;
   selectedPosition = Number(positionEl.value);
   refresh();
 });

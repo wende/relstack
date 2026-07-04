@@ -34,6 +34,15 @@ export function createSeededChatApp(seed = `chat-live-${process.pid}`): ChatApp 
 }
 
 export function createChatHttpServer(app = createSeededChatApp()): import("node:http").Server {
+  // The log is append-only, so its length keys a reusable timeline; reuse
+  // keeps the timeline's forward-stepping memo alive across requests.
+  let cached: { head: number; timeline: Timeline<unknown> } | null = null;
+  const timelineFor = (history: Parameters<typeof openTimeline>[0]): Timeline<unknown> => {
+    if (!cached || cached.head !== history.length) {
+      cached = { head: history.length, timeline: openTimeline(history, chat) };
+    }
+    return cached.timeline;
+  };
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const send = (status: number, body: unknown, type = "application/json") => {
@@ -53,16 +62,16 @@ export function createChatHttpServer(app = createSeededChatApp()): import("node:
         return send(200, serializeRel(app.recorder.merged()), "application/x-ndjson");
       }
       if (req.method === "GET" && url.pathname === "/time-machine") {
-        const timeline = openTimeline(app.recorder.merged(), chat);
+        const timeline = timelineFor(app.recorder.merged());
         return send(200, { head: timeline.length, events: timeline.summaries() });
       }
       if (req.method === "GET" && url.pathname === "/time-machine/state") {
-        const timeline = openTimeline(app.recorder.merged(), chat);
+        const timeline = timelineFor(app.recorder.merged());
         const position = parsePosition(url, "position", timeline.length);
         return send(200, stateResponse(timeline, position));
       }
       if (req.method === "GET" && url.pathname === "/time-machine/diff") {
-        const timeline = openTimeline(app.recorder.merged(), chat);
+        const timeline = timelineFor(app.recorder.merged());
         const from = timeline.replayTo(parsePosition(url, "from", timeline.length));
         const to = timeline.replayTo(parsePosition(url, "to", timeline.length));
         return send(200, {

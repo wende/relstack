@@ -99,6 +99,24 @@ npm run serve -w @relstack-examples/physics    # canvas on :4003 — click to sp
 npx tsx examples/physics/replay.ts ~/Downloads/browser-session.rel
 ```
 
+## Time Machine
+
+`@relstack/replay` is the shared replay core (extracted from the verifier,
+which now consumes it): `openTimeline(history, pureZone)` gives a scrubbable
+`Timeline` — `replayTo(n)` reconstructs the materialized state after the
+first *n* causally ordered envelopes, hermetically, with boundary events
+served from the log and never re-executed. `fork(n)` opens an ephemeral,
+local-only branch (`append` / `state` / `discard`); appends that would cross
+a live boundary throw `BoundaryBlockedError`. Scrubbing is naive
+replay-from-genesis; forward stepping reuses a memo behind `replayTo`.
+
+The chat and kanban shells embed a devtool timeline (slider, prev/next
+stepping, jump-to-head, event inspector, invariant panel) backed by
+`GET /time-machine`, `/time-machine/state?position=N` and
+`/time-machine/diff?from=A&to=B`; away from head the UI is read-only while
+the live app keeps committing. The physics page has the same timeline
+client-side over its in-browser eventlog.
+
 ## Regenerating artifacts
 
 Reference histories, fixtures and pinned hashes are committed and

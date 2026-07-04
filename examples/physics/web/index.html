@@ -125,20 +125,33 @@ function replayTo(position) {
 
 function selectPosition(position) {
   selectedPosition = position === events.length ? null : position;
-  viewState = selectedPosition === null ? liveState : replayTo(selectedPosition);
-  selectedNoStateChange =
-    selectedPosition !== null &&
-    selectedPosition > 0 &&
-    canonical(replayTo(selectedPosition - 1)) === canonical(viewState);
+  if (selectedPosition === null) {
+    viewState = liveState;
+    selectedNoStateChange = false;
+  } else if (selectedPosition === 0) {
+    viewState = initState();
+    selectedNoStateChange = false;
+  } else {
+    // One replay from genesis per scrub: fold to N-1, apply the last event.
+    const before = replayTo(selectedPosition - 1);
+    const e = events[selectedPosition - 1];
+    viewState = applyEvent(before, { name: e.schema.name, payload: e.payload });
+    selectedNoStateChange = canonical(before) === canonical(viewState);
+  }
   updateTimelineMeta();
   draw();
   updateHash();
 }
 
+let scrubbing = false;
+positionEl.addEventListener("pointerdown", () => { scrubbing = true; });
+
 function updateTimelineMeta() {
   const position = selectedPosition ?? events.length;
-  positionEl.max = String(events.length);
-  positionEl.value = String(position);
+  if (!scrubbing) {
+    positionEl.max = String(events.length);
+    positionEl.value = String(position);
+  }
   const event = position > 0 ? events[position - 1] : null;
   const marker = selectedPosition !== null && selectedNoStateChange ? " · no state change at this event" : "";
   metaEl.textContent =
@@ -161,7 +174,10 @@ document.getElementById("export").addEventListener("click", () => {
   a.click();
 });
 
-positionEl.addEventListener("change", () => selectPosition(Number(positionEl.value)));
+positionEl.addEventListener("change", () => {
+  scrubbing = false;
+  selectPosition(Number(positionEl.value));
+});
 positionEl.addEventListener("input", () => {
   metaEl.textContent = `position ${positionEl.value}/${events.length}`;
 });
